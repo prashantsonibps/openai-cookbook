@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from shared.grading.scoring import EvalResult, build_result
+from shared.grading.scoring import EvalResult, build_result, unique_tool_invocations
 from shared.observability.timeline import Timeline
 from shared.scenarios import Scenario
 from shared.single_turn.grading import grade_single_turn_example
@@ -109,6 +109,36 @@ def test_duplicate_terminal_projections_do_not_satisfy_repeated_requirements() -
     assert [task["tool_call_coverage"] for task in tasks] == [0.0, 0.5, 0.5]
     assert [len(task["new_matched_tool_calls"]) for task in tasks] == [0, 1, 0]
     assert [len(task["tool_calls"]) for task in tasks] == [0, 1, 1]
+
+
+@pytest.mark.parametrize("result_first", [False, True])
+def test_split_tool_projections_keep_arguments_and_execution_result(result_first: bool) -> None:
+    call = {"name": "record_action", "call_id": "action-0"}
+    generated = {
+        "type": "response.output_item.done",
+        "item": {**call, "type": "function_call", "status": "completed", "arguments": '{"value":2}'},
+    }
+    executed = {**call, "type": "tool.completed", "result": {"recorded": True}}
+    timeline = Timeline()
+    events = [executed, generated] if result_first else [generated, executed]
+    for offset, event in zip((50, 150), events, strict=True):
+        timeline.apply_event({**event, "offset_ms": offset})
+
+    result = build_result(
+        _scenario(required_count=1),
+        timeline,
+        caller_mode="offline_fixture",
+        termination_reason="response_completed",
+        turn_metrics=_turns(),
+    )
+
+    assert result.task_metrics["matched_tool_call_count"] == 1
+    assert result.efficiency_metrics["matched_tool_call_count"] == 1
+    assert result.efficiency_metrics["unexpected_completed_tool_invocation_count"] == 0
+    (invocation,) = unique_tool_invocations(timeline.agent_events)
+    assert invocation.arguments == {"value": 2}
+    assert invocation.result == {"recorded": True}
+    assert invocation.timestamp_ms == (50 if result_first else 150)
 
 
 def test_tool_progress_does_not_use_arguments_from_a_later_projection() -> None:
