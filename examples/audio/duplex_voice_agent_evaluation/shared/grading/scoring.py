@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Literal, get_args
 
 from shared.grading.matching import expected_arguments_match, unique_expected_matches
@@ -100,19 +100,25 @@ def _invocation_key(event: AgentEvent) -> _InvocationKey:
 
 def unique_tool_invocations(events: list[AgentEvent]) -> list[AgentEvent]:
     """Collapse duplicate terminal tool projections emitted for the same invocation."""
+    empty = (None, "", {}, [])
     unique: dict[tuple[_InvocationKey, str], AgentEvent] = {}
     for event in events:
         if event.kind != "tool" or event.status not in {"completed", "failed"}:
             continue
         key = (_invocation_key(event), event.status)
         current = unique.get(key)
-        has_more_arguments = current is not None and (
-            current.arguments in (None, "", {}, []) and event.arguments not in (None, "", {}, [])
-        )
-        has_execution_result = current is not None and (
-            current.result in (None, "", {}, []) and event.result not in (None, "", {}, [])
-        )
-        if current is None or has_more_arguments or has_execution_result:
+        if current is None:
+            unique[key] = event
+            continue
+
+        # Keep the execution event and its timestamp when arguments arrive separately.
+        if current.result in empty and event.result not in empty:
+            if event.arguments in empty and current.arguments not in empty:
+                event = replace(event, arguments=current.arguments)
+            unique[key] = event
+        elif current.arguments in empty and event.arguments not in empty:
+            if current.result not in empty and event.result in empty:
+                event = replace(current, arguments=event.arguments)
             unique[key] = event
     return sorted(unique.values(), key=lambda event: event.timestamp_ms)
 
