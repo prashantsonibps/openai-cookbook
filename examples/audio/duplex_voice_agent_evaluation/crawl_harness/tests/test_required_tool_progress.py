@@ -112,13 +112,14 @@ def test_duplicate_terminal_projections_do_not_satisfy_repeated_requirements() -
 
 
 @pytest.mark.parametrize("result_first", [False, True])
-def test_split_tool_projections_keep_arguments_and_execution_result(result_first: bool) -> None:
+@pytest.mark.parametrize("tool_result", [{"recorded": True}, [], {}, ""])
+def test_split_tool_projections_keep_arguments_and_execution_result(result_first: bool, tool_result: object) -> None:
     call = {"name": "record_action", "call_id": "action-0"}
     generated = {
         "type": "response.output_item.done",
         "item": {**call, "type": "function_call", "status": "completed", "arguments": '{"value":2}'},
     }
-    executed = {**call, "type": "tool.completed", "result": {"recorded": True}}
+    executed = {**call, "type": "tool.completed", "result": tool_result}
     timeline = Timeline()
     events = [executed, generated] if result_first else [generated, executed]
     for offset, event in zip((50, 150), events, strict=True):
@@ -137,7 +138,7 @@ def test_split_tool_projections_keep_arguments_and_execution_result(result_first
     assert result.efficiency_metrics["unexpected_completed_tool_invocation_count"] == 0
     (invocation,) = unique_tool_invocations(timeline.agent_events)
     assert invocation.arguments == {"value": 2}
-    assert invocation.result == {"recorded": True}
+    assert invocation.result == tool_result
     assert invocation.timestamp_ms == (50 if result_first else 150)
 
 
