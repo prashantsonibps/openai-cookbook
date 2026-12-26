@@ -101,6 +101,13 @@ def _invocation_key(event: AgentEvent) -> _InvocationKey:
 def unique_tool_invocations(events: list[AgentEvent]) -> list[AgentEvent]:
     """Collapse duplicate terminal tool projections emitted for the same invocation."""
     empty = (None, "", {}, [])
+
+    def prefer_result(candidate: AgentEvent, other: AgentEvent) -> bool:
+        # An explicit empty result beats a missing one, but keep richer evidence when available.
+        if other.result is None:
+            return candidate.result is not None
+        return other.result in empty and candidate.result not in empty
+
     unique: dict[tuple[_InvocationKey, str], AgentEvent] = {}
     for event in events:
         if event.kind != "tool" or event.status not in {"completed", "failed"}:
@@ -112,12 +119,12 @@ def unique_tool_invocations(events: list[AgentEvent]) -> list[AgentEvent]:
             continue
 
         # Keep the execution event and its timestamp when arguments arrive separately.
-        if current.result in empty and event.result not in empty:
+        if prefer_result(event, current):
             if event.arguments in empty and current.arguments not in empty:
                 event = replace(event, arguments=current.arguments)
             unique[key] = event
         elif current.arguments in empty and event.arguments not in empty:
-            if current.result not in empty and event.result in empty:
+            if prefer_result(current, event):
                 event = replace(current, arguments=event.arguments)
             unique[key] = event
     return sorted(unique.values(), key=lambda event: event.timestamp_ms)
